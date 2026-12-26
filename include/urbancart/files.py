@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from pathlib import Path
+import csv
 
 _FILE_RE = re.compile(r"^(.+?)(?:_v(\d+))?\.csv$", re.IGNORECASE)
 
@@ -36,9 +37,29 @@ def list_sales_files(landing_dir, business_date: dt.date) -> dict[str, Path]:
 
 def expected_stores(landing_dir, business_date: dt.date) -> list[str]:
     """T2. Sorted ids of the stores that are open on this business day (landing/stores.csv)."""
-    raise NotImplementedError
+    stores_path = Path(landing_dir) / "stores.csv"
+    expected: list[str] = []
+
+    with stores_path.open("r", encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            opened_on = dt.date.fromisoformat(row["opened_on"].strip())
+            closed_raw = row["closed_on"].strip()
+            closed_on = dt.date.fromisoformat(closed_raw) if closed_raw else None
+        
+            if (opened_on <= business_date and (closed_on is None or business_date < closed_on)):
+                expected.append(row["store_id"].strip().upper())
+    
+    return sorted(expected)
+    
+
 
 
 def sales_ready(landing_dir, business_date: dt.date, min_share: float) -> bool:
     """T2. True when files from at least `min_share` of the expected stores have arrived."""
-    raise NotImplementedError
+    expected = expected_stores(landing_dir, business_date)
+    if not expected:
+        return True
+    
+    found = list_sales_files(landing_dir, business_date)
+    arrived = len([store_id for store_id in expected if store_id in found])
+    return (arrived / len(expected)) >= min_share
