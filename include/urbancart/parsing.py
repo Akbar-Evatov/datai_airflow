@@ -2,38 +2,81 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Asia/Tashkent")
 
+_ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})?$")
+_EU_TS_RE = re.compile(r"^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2}$")
+_NUMBER_RE = re.compile(r"^-?\d+(?:[.,]\d+)?$")
+
 
 def parse_sold_at(text: str) -> dt.datetime:
     """'2026-12-05 14:40:47', '05.12.2026 14:40:47' (Tashkent), '2026-12-05T09:40:47Z',
     '2026-12-05T14:40:47+05:00'  ->  timezone-aware datetime in Asia/Tashkent."""
-    raise NotImplementedError
+    if not isinstance(text, str):
+        raise ValueError(f"Expected string timestamp, got {type(text).__name__}")
+
+    s = text.strip()
+    if _EU_TS_RE.fullmatch(s):
+        return dt.datetime.strptime(s, "%d.%m.%Y %H:%M:%S").replace(tzinfo=TZ)
+
+    if _ISO_TS_RE.fullmatch(s):
+        parsed = dt.datetime.fromisoformat(s)
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=TZ)
+        return parsed.astimezone(TZ)
+
+    raise ValueError(f"Invalid sold_at timestamp: {text!r}")
 
 
 def business_date_of(ts: dt.datetime) -> dt.date:
     """The business day of a timestamp: it runs from 04:00 to 03:59:59 next day, Tashkent time."""
-    raise NotImplementedError
+    local_ts = ts.replace(tzinfo=TZ) if ts.tzinfo is None else ts.astimezone(TZ)
+    return (local_ts - dt.timedelta(hours=4)).date()
 
 
 def parse_decimal(text: str) -> Decimal:
     """'12500' -> 12500, '0,848' -> 0.848, '-2' -> -2. Anything else -> ValueError."""
-    raise NotImplementedError
+    if not isinstance(text, str) or not _NUMBER_RE.fullmatch(text):
+        raise ValueError(f"Invalid number: {text!r}")
+    return Decimal(text.replace(",", "."))
 
 
 def parse_qty(text: str, unit: str) -> Decimal:
     """Not 0; a whole number when unit == 'pcs'. Negative = refund."""
-    raise NotImplementedError
+    qty = parse_decimal(text)
+    if qty == 0:
+        raise ValueError("Quantity cannot be 0")
+    if unit == "pcs" and qty % 1 != 0:
+        raise ValueError(f"Quantity for pcs must be a whole number, got {text!r}")
+    if unit not in ("pcs", "kg"):
+        raise ValueError(f"Unknown unit: {unit!r}")
+    return qty
 
 
 def parse_price(text: str) -> Decimal:
     """Greater than 0."""
-    raise NotImplementedError
+    price = parse_decimal(text)
+    if price <= 0:
+        raise ValueError(f"Price must be > 0, got {text!r}")
+    return price
 
 
 def parse_discount(text: str) -> Decimal:
     """'' -> 0, '0.15' / '0,15' / '15%' -> 0.15. Must be >= 0 and < 1."""
-    raise NotImplementedError
+    if not isinstance(text, str):
+        raise ValueError(f"Invalid discount: {text!r}")
+    if text == "":
+        return Decimal("0")
+
+    if text.endswith("%"):
+        discount = parse_decimal(text[:-1]) / Decimal("100")
+    else:
+        discount = parse_decimal(text)
+
+    if discount < 0 or discount >= 1:
+        raise ValueError(f"Discount must be in [0, 1), got {text!r}")
+    return discount
