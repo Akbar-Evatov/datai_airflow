@@ -62,7 +62,80 @@ def create_tables(conn) -> None:
 def load_sales(conn, business_date: dt.date, batches: dict) -> None:
     """T5. Write sales_lines, rejects and load_audit for this business day. Safe to re-run;
     one transaction."""
-    raise NotImplementedError
+    sales_rows = []
+    reject_rows = []
+    audit_rows = []
+
+    for store_id, batch in batches.items():
+        for r in batch.rows:
+            sales_rows.append((
+                business_date,
+                store_id,
+                r["receipt_id"],
+                r["line_no"],
+                r["sold_at"],
+                r["sku"],
+                r["qty"],
+                r["unit_price"],
+                r["discount"],
+                r["amount"],
+                r["payment"],
+            ))
+
+        for line_number, reason in batch.rejects:
+            reject_rows.append((business_date, store_id, batch.file_name, line_number, reason))
+
+        audit_rows.append((
+            business_date,
+            store_id,
+            batch.file_name,
+            batch.rows_read,
+            len(batch.rows),
+            len(batch.rejects),
+            batch.duplicates,
+        ))
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM urbancart.sales_lines WHERE business_date = %s", (business_date,))
+            cur.execute("DELETE FROM urbancart.rejects WHERE business_date = %s", (business_date,))
+            cur.execute("DELETE FROM urbancart.load_audit WHERE business_date = %s", (business_date,))
+
+            if sales_rows:
+                cur.executemany(
+                    """
+                    INSERT INTO urbancart.sales_lines
+                        (business_date, store_id, receipt_id, line_no, sold_at, sku,
+                         qty, unit_price, discount, amount, payment)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    sales_rows,
+                )
+
+            if reject_rows:
+                cur.executemany(
+                    """
+                    INSERT INTO urbancart.rejects
+                        (business_date, store_id, file_name, line_number, reason)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    reject_rows,
+                )
+
+            if audit_rows:
+                cur.executemany(
+                    """
+                    INSERT INTO urbancart.load_audit
+                        (business_date, store_id, file_name, rows_read, rows_loaded, rows_rejected, duplicates)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    audit_rows,
+                )
+
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def build_daily_summary(conn, business_date: dt.date) -> None:
